@@ -1,15 +1,27 @@
 package cl.simple.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.location.Location
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -165,6 +177,8 @@ class SimpleViewModel : ViewModel() {
     fun createAlert(
         type: String,
         message: String,
+        latitude: Double?,
+        longitude: Double?,
         onSuccess: () -> Unit
     ) =
         viewModelScope.launch {
@@ -177,19 +191,24 @@ class SimpleViewModel : ViewModel() {
                 safeApiCall {
                     ApiClient.api.createAlert(
                         "Bearer $currentToken",
-                        AlertRequest(type, message, null, null)
+                        AlertRequest(type, message, latitude, longitude)
                     )
                 }.onSuccess {
                     val actorRole = user?.role?.uppercase()
+                    val locationReceipt = if (latitude != null && longitude != null) {
+                        " Ubicación incluida en el reporte."
+                    } else {
+                        " Reporte enviado sin ubicación."
+                    }
                     createSuccess = if (actorRole == "USER") {
                         when (it.type.uppercase()) {
-                            "TERREMOTO" -> "Reporte #${it.id} recibido por SIMPLE; aún no está verificado."
+                            "TERREMOTO" -> "Reporte #${it.id} recibido por SIMPLE; aún no está verificado.$locationReceipt"
                             "INCENDIO_FORESTAL", "INCENDIO_ESTRUCTURAL", "INCENDIO" ->
-                                "Reporte #${it.id} recibido por SIMPLE; pendiente de revisión. No se ha enviado a organismos de emergencia."
-                            else -> "Reporte #${it.id} recibido por SIMPLE; pendiente de revisión."
+                                "Reporte #${it.id} recibido por SIMPLE; pendiente de revisión. No se ha enviado a organismos de emergencia.$locationReceipt"
+                            else -> "Reporte #${it.id} recibido por SIMPLE; pendiente de revisión.$locationReceipt"
                         }
                     } else {
-                        "Registro interno #${it.id} guardado. No es un aviso público."
+                        "Registro interno #${it.id} guardado. No es un aviso público.$locationReceipt"
                     }
                     onSuccess()
                     refreshDashboard()
@@ -323,16 +342,83 @@ fun LoginScreen(vm: SimpleViewModel, onPublicFeed: () -> Unit) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
+    var confirmPasswordVisible by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("SIMPLE", style = MaterialTheme.typography.displaySmall)
         Text("Sistema de Información y Monitoreo de Prevención y Emergencias")
-        if (register) OutlinedTextField(name, { name = it }, label = { Text("Nombre") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(email, { email = it }, label = { Text("Correo") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(password, { password = it }, label = { Text("Contraseña") }, modifier = Modifier.fillMaxWidth())
+        if (register) {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it; validationError = null },
+                label = { Text("Nombre") },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true
+            )
+        }
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it; validationError = null },
+            label = { Text("Correo") },
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it; validationError = null },
+            label = { Text("Contraseña") },
+            modifier = Modifier.fillMaxWidth(),
+            visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+            trailingIcon = {
+                TextButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Text(if (passwordVisible) "Ocultar" else "Mostrar")
+                }
+            },
+            singleLine = true
+        )
+        if (register) {
+            OutlinedTextField(
+                value = confirmPassword,
+                onValueChange = { confirmPassword = it; validationError = null },
+                label = { Text("Confirmar contraseña") },
+                modifier = Modifier.fillMaxWidth(),
+                visualTransformation = if (confirmPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    TextButton(onClick = { confirmPasswordVisible = !confirmPasswordVisible }) {
+                        Text(if (confirmPasswordVisible) "Ocultar" else "Mostrar")
+                    }
+                },
+                singleLine = true
+            )
+            Text("Usa al menos 8 caracteres.", style = MaterialTheme.typography.bodySmall)
+        }
         Button(
-            onClick = { if (register) vm.register(name, email, password) else vm.login(email, password) },
-            modifier = Modifier.fillMaxWidth()
+            onClick = {
+                validationError = when {
+                    !register -> null
+                    name.isBlank() -> "Ingresa tu nombre."
+                    !Regex("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$").matches(email.trim()) -> "Ingresa un correo válido."
+                    password.length < 8 -> "La contraseña debe tener al menos 8 caracteres."
+                    password.toByteArray(Charsets.UTF_8).size > 72 -> "La contraseña supera el máximo permitido."
+                    password != confirmPassword -> "Las contraseñas no coinciden."
+                    else -> null
+                }
+                if (validationError == null) {
+                    if (register) vm.register(name.trim(), email.trim(), password)
+                    else vm.login(email.trim(), password)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !vm.loading
         ) { Text(if (register) "Crear cuenta" else "Ingresar") }
         TextButton(onClick = { register = !register }) {
             Text(if (register) "Ya tengo una cuenta" else "Crear cuenta")
@@ -340,6 +426,7 @@ fun LoginScreen(vm: SimpleViewModel, onPublicFeed: () -> Unit) {
         TextButton(onClick = onPublicFeed) {
             Text("Consultar avisos públicos")
         }
+        validationError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         vm.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (vm.loading) CircularProgressIndicator()
     }
@@ -353,6 +440,46 @@ fun HomeScreen(vm: SimpleViewModel) {
     var showCreate by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var selectedHistoryAlertId by remember { mutableStateOf<Long?>(null) }
+    var includeLocation by remember { mutableStateOf(false) }
+    var reportLocation by remember { mutableStateOf<Location?>(null) }
+    var locationStatus by remember { mutableStateOf<String?>(null) }
+    var locationLoading by remember { mutableStateOf(false) }
+    var locationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val locationContext = LocalContext.current
+    val locationScope = rememberCoroutineScope()
+
+    val requestLocationFix: () -> Unit = {
+        locationJob?.cancel()
+        locationJob = locationScope.launch {
+            locationLoading = true
+            locationStatus = "Obteniendo ubicación actual…"
+            try {
+                val fix = requestFreshDeviceLocation(locationContext)
+                reportLocation = fix
+                locationStatus = if (fix == null) {
+                    "No se obtuvo una ubicación reciente. Reintenta o continúa sin ubicación."
+                } else {
+                    "Posición actual lista; se adjuntará como ubicación del incidente."
+                }
+            } finally {
+                locationLoading = false
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            result[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted && showCreate && includeLocation) {
+            requestLocationFix()
+        } else if (!granted) {
+            includeLocation = false
+            reportLocation = null
+            locationStatus = "No se concedió el permiso. Puedes enviar el reporte sin ubicación."
+        }
+    }
 
     var type by remember { mutableStateOf("Incendio forestal") }
     var message by remember { mutableStateOf("") }
@@ -404,22 +531,6 @@ fun HomeScreen(vm: SimpleViewModel) {
                 }
             )
         },
-        floatingActionButton = {
-            val canCreateOnThisSection =
-                (canManageAlerts && selectedSection == 0) ||
-                    (isPublicUser && selectedSection == 0)
-            if (canCreateOnThisSection) {
-                FloatingActionButton(
-                    onClick = {
-                        vm.createError = null
-                        vm.clearCreateSuccess()
-                        showCreate = true
-                    }
-                ) {
-                    Text("+")
-                }
-            }
-        },
         bottomBar = {
             NavigationBar {
                 NavigationBarItem(
@@ -440,6 +551,18 @@ fun HomeScreen(vm: SimpleViewModel) {
                     icon = { Text("⚙") },
                     label = { Text("Configuración") }
                 )
+                if (isPublicUser || canManageAlerts) {
+                    NavigationBarItem(
+                        selected = false,
+                        onClick = {
+                            vm.createError = null
+                            vm.clearCreateSuccess()
+                            showCreate = true
+                        },
+                        icon = { Text("+") },
+                        label = { Text("Reportar") }
+                    )
+                }
             }
         }
     ) { pad ->
@@ -587,7 +710,7 @@ fun HomeScreen(vm: SimpleViewModel) {
                             alert.longitude != null
                         ) {
                             Text(
-                                text = "Ubicación: ${alert.latitude}, ${alert.longitude}",
+                                text = "Coordenadas registradas (precisión no almacenada): ${alert.latitude}, ${alert.longitude}",
                                 style = MaterialTheme.typography.bodySmall
                             )
                         }
@@ -689,7 +812,13 @@ fun HomeScreen(vm: SimpleViewModel) {
 
     if (showCreate) {
         AlertDialog(
-            onDismissRequest = { showCreate = false },
+            onDismissRequest = {
+                locationJob?.cancel()
+                showCreate = false
+                includeLocation = false
+                reportLocation = null
+                locationStatus = null
+            },
             title = { Text("Reportar emergencia") },
             text = {
                 Column(
@@ -710,7 +839,16 @@ fun HomeScreen(vm: SimpleViewModel) {
                         label = "Tipo de emergencia",
                         selected = type,
                         options = alertTypes,
-                        onSelected = { type = it }
+                        onSelected = { selectedType ->
+                            type = selectedType
+                            if (selectedType == "Marejadas") {
+                                locationJob?.cancel()
+                                includeLocation = false
+                                reportLocation = null
+                                locationLoading = false
+                                locationStatus = null
+                            }
+                        }
                     )
 
                     Text(
@@ -732,33 +870,129 @@ fun HomeScreen(vm: SimpleViewModel) {
                     OutlinedTextField(
                         value = message,
                         onValueChange = { message = it },
-                        label = { Text("Descripción") }
+                        label = {
+                            Text(if (type == "Marejadas") "Zona/sector y referencia del aviso" else "Descripción")
+                        },
+                        modifier = Modifier.fillMaxWidth()
                     )
+
+                    if (type == "Marejadas") {
+                        Text(
+                            "Indica el sector costero afectado. La posición del teléfono no representa la zona de impacto; este registro es interno y no constituye un aviso oficial.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "La ubicación es opcional y de una sola captura. Actívala solo si estás en el lugar del incidente; si estás en otro sitio, describe el sector en el texto. La precisión depende del dispositivo y no se almacena.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(
+                                checked = includeLocation,
+                                onCheckedChange = { checked ->
+                                    includeLocation = checked
+                                    reportLocation = null
+                                    if (!checked) {
+                                        locationJob?.cancel()
+                                        locationLoading = false
+                                        locationStatus = "El reporte se enviará sin ubicación."
+                                    } else {
+                                        locationStatus = null
+                                        val hasFine = locationContext.checkSelfPermission(
+                                            Manifest.permission.ACCESS_FINE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        val hasCoarse = locationContext.checkSelfPermission(
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasFine || hasCoarse) {
+                                            requestLocationFix()
+                                        } else {
+                                            locationPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                    Manifest.permission.ACCESS_FINE_LOCATION
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+                            )
+                            Text("Estoy en el lugar del incidente")
+                        }
+
+                    locationStatus?.let { status ->
+                        Text(
+                            status,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (reportLocation == null && includeLocation && !locationLoading) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+
+                    if (locationLoading) {
+                        CircularProgressIndicator()
+                    } else if (includeLocation && reportLocation == null) {
+                        Row {
+                            TextButton(onClick = requestLocationFix) { Text("Reintentar ubicación") }
+                            TextButton(
+                                onClick = {
+                                    includeLocation = false
+                                    locationStatus = "El reporte se enviará sin ubicación."
+                                }
+                            ) { Text("Continuar sin ubicación") }
+                        }
+                    } else if (reportLocation != null) {
+                        TextButton(onClick = requestLocationFix) { Text("Actualizar ubicación") }
+                    }
+                    }
                 }
             },
             confirmButton = {
                 Button(
                     onClick = {
                         if (type.isNotBlank() && message.isNotBlank()) {
-                            vm.createAlert(
-                                type.trim(),
-                                message.trim()
-                            ) {
-                                showCreate = false
-                                message = ""
+                            if (includeLocation && reportLocation?.let(::isFreshDeviceLocation) != true) {
+                                reportLocation = null
+                                locationStatus = "La ubicación ya no es reciente. Actualízala o continúa sin ubicación."
+                            } else {
+                                vm.createAlert(
+                                    type.trim(),
+                                    message.trim(),
+                                    reportLocation?.latitude.takeIf { includeLocation && type != "Marejadas" },
+                                    reportLocation?.longitude.takeIf { includeLocation && type != "Marejadas" }
+                                ) {
+                                    showCreate = false
+                                    message = ""
+                                    includeLocation = false
+                                    reportLocation = null
+                                    locationStatus = null
+                                }
                             }
                         }
                     },
-                    enabled = !vm.loading &&
+                    enabled = !vm.loading && !locationLoading &&
                             type.isNotBlank() &&
-                            message.isNotBlank()
+                            message.isNotBlank() &&
+                            (!includeLocation || reportLocation != null)
                 ) {
                     Text(if (vm.createError == null) "Enviar a SIMPLE" else "Reintentar registro")
                 }
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showCreate = false }
+                    onClick = {
+                        locationJob?.cancel()
+                        showCreate = false
+                        includeLocation = false
+                        reportLocation = null
+                        locationStatus = null
+                    }
                 ) {
                     Text("Cancelar")
                 }
@@ -1047,7 +1281,7 @@ private fun PublicAlertsScreen(
                         Text("Fecha: ${alert.createdAt}", style = MaterialTheme.typography.bodySmall)
                         Text(alert.message)
                         if (alert.latitude != null && alert.longitude != null) {
-                            Text("Ubicación: ${alert.latitude}, ${alert.longitude}", style = MaterialTheme.typography.bodySmall)
+                            Text("Coordenadas registradas (precisión no almacenada): ${alert.latitude}, ${alert.longitude}", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -1155,7 +1389,7 @@ private fun ReportsScreen(
                         }
                     Text(alert.message)
                     if (alert.latitude != null && alert.longitude != null) {
-                        Text("Ubicación: ${alert.latitude}, ${alert.longitude}", style = MaterialTheme.typography.bodySmall)
+                        Text("Coordenadas registradas (precisión no almacenada): ${alert.latitude}, ${alert.longitude}", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

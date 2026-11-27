@@ -136,6 +136,12 @@ class AlertController(
         if (type == "MAREJADAS" && actor.role !in setOf(Role.INSTITUTION, Role.ADMIN)) {
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Solo el rol institucional puede registrar marejadas en la bandeja interna")
         }
+        if (type == "MAREJADAS" && r.latitude != null) {
+            throw ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "La ubicación del teléfono no define la zona de marejadas; describe el sector afectado"
+            )
+        }
 
         // INSTITUTION is an internal moderator role, not an authority that may
         // assign an official hazard classification. Preserve existing levels,
