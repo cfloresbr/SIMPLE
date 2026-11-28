@@ -26,7 +26,7 @@
 
 ## Regla de continuación
 
-Actualizar este checkpoint con archivos, decisiones, pruebas/resultados y pendientes por subfase. No preparar commit/push hasta completar validaciones de etapa 5 y revisar el diff. Si aparece una diferencia en datos, detener escrituras y registrar evidencia antes de continuar.
+Actualizar este checkpoint con archivos, decisiones, pruebas/resultados y pendientes por subfase. Preparar commits solo con archivos revisados; excluir secretos, respaldos, cachés del IDE y datos de base local. Antes de cualquier escritura de datos, confirmar alcance y respaldos; si aparece una diferencia, detenerse y registrar evidencia.
 
 ## Correcciones durante etapa 5 (22-11-2026)
 
@@ -61,3 +61,14 @@ Actualizar este checkpoint con archivos, decisiones, pruebas/resultados y pendie
 - El manifiesto conserva permisos de ubicación coarse/fine en primer plano; no declara `ACCESS_BACKGROUND_LOCATION`, servicio de ubicación, ni seguimiento continuo. API backend/esquema MySQL no cambiaron.
 - Android `:app:assembleDebug --offline --no-daemon --max-workers=1 --console=plain` — `BUILD SUCCESSFUL in 1m 28s` (37 tareas); advertencia preexistente de `Modifier.menuAnchor()` en `MainActivity.kt:1391`. Instalación del APK en `emulator-5554` — `Success`.
 - Al registrar este avance, no se ejecutó backend test porque el backend no cambió. Posteriormente la usuaria confirmó que revisó la app y quedó funcionando correctamente. No se escribieron reportes de prueba en `simple_db`.
+
+## Cobertura adicional de reglas de registro y marejadas (27-11-2026)
+
+- Se añadieron pruebas de controlador para registro: contraseña menor a 8 caracteres, contraseña que supera 72 bytes UTF-8, correo con formato inválido y normalización de espacios exteriores en nombre/correo.
+- Se añadió una prueba institucional que confirma que un reporte de marejadas con coordenadas del teléfono responde 400 y no guarda ni alerta ni historial.
+- Archivo de prueba: `backend/src/test/kotlin/cl/simple/AlertApiTest.kt` (casos añadidos en el contexto web existente para reutilizar sus mocks).
+- Compilación de pruebas: `:compileTestKotlin` terminó correctamente.
+- Prueba selectiva de `AlertApiTest` ejecutada por la usuaria: `BUILD SUCCESSFUL in 24s`. El informe XML refleja 26 casos, 0 fallos, 0 errores y 0 omitidos; incluye los casos de registro y marejadas añadidos.
+- Suite backend completa ejecutada por la usuaria: `BUILD SUCCESSFUL in 33s`. Los informes XML registran 66 casos en total: `AlertApiTest` 26, `AlertPersistenceIntegrationTest` 1, `AlertTransitionMatrixTest` 30 y `JwtSecurityTest` 9; 0 fallos, 0 errores y 0 omitidos. Incluye las pruebas nuevas de registro y marejadas.
+- El informe maestro se actualizó en una copia fechada `Informe_Maestro_Actualizado_SIMPLE_2026-11-27.docx`; el archivo fuente del 20-10-2026 se conservó intacto.
+- Sin escrituras en `simple_db`. `git diff --check` sin errores. Los cambios del checkpoint y las pruebas siguen locales en `etapa5`, sin commit ni push.

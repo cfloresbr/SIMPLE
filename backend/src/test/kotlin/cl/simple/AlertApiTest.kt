@@ -1,6 +1,7 @@
 package cl.simple
 
 import cl.simple.api.AlertController
+import cl.simple.api.AuthController
 import cl.simple.api.ReportController
 import cl.simple.model.Alert
 import cl.simple.model.AlertLevel
@@ -41,7 +42,7 @@ import java.time.LocalDateTime
 import java.util.Optional
 
 @WebMvcTest(
-    controllers = [AlertController::class, ReportController::class],
+    controllers = [AlertController::class, AuthController::class, ReportController::class],
     properties = [
         "app.jwt.secret=test-only-secret-that-is-long-enough-for-hmac256",
         "app.jwt.expiration-ms=3600000"
@@ -259,6 +260,82 @@ class AlertApiTest {
         verify(history).save(any(AlertStatusHistory::class.java))
     }
 
+    @Test
+    @WithMockUser(username = "institution@example.test", roles = ["INSTITUTION"])
+    fun `institution cannot create a marejada report using phone coordinates`() {
+        mvc.perform(
+            post("/api/alerts")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(alertRequestJson("-33.4", "-70.6", type = "MAREJADAS"))
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.message").value("La ubicación del teléfono no define la zona de marejadas; describe el sector afectado"))
+
+        verify(alerts, never()).save(any(Alert::class.java))
+        verify(history, never()).save(any(AlertStatusHistory::class.java))
+    }
+
+    @Test
+    fun `registration rejects a password shorter than eight characters`() {
+        mvc.perform(
+            post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(registerRequestJson(password = "short7"))
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.message").value("La contraseña debe tener al menos 8 caracteres"))
+
+        verify(users, never()).save(any(User::class.java))
+    }
+
+    @Test
+    fun `registration rejects passwords above the bcrypt UTF-8 byte limit`() {
+        val password = "é".repeat(37) // 37 characters, 74 UTF-8 bytes.
+
+        mvc.perform(
+            post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(registerRequestJson(password = password))
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.message").value("La contraseña supera el máximo permitido"))
+
+        verify(users, never()).save(any(User::class.java))
+    }
+
+    @Test
+    fun `registration rejects a malformed email`() {
+        mvc.perform(
+            post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(registerRequestJson(email = "correo-invalido"))
+        ).andExpect(status().isBadRequest)
+            .andExpect(jsonPath("$.message").value("Ingresa un correo válido"))
+
+        verify(users, never()).save(any(User::class.java))
+    }
+
+    @Test
+    fun `registration trims name and email before saving`() {
+        `when`(users.findByEmail("user@example.test")).thenReturn(null)
+        `when`(users.save(any(User::class.java))).thenAnswer { invocation ->
+            invocation.getArgument<User>(0).apply { id = 9L }
+        }
+
+        mvc.perform(
+            post("/api/auth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(registerRequestJson(name = "  Usuario Prueba  ", email = "  user@example.test  "))
+        ).andExpect(status().isOk)
+            .andExpect(jsonPath("$.user.id").value(9))
+            .andExpect(jsonPath("$.user.name").value("Usuario Prueba"))
+            .andExpect(jsonPath("$.user.email").value("user@example.test"))
+            .andExpect(jsonPath("$.user.role").value("USER"))
+            .andExpect(jsonPath("$.token").isNotEmpty)
+
+        val saved = ArgumentCaptor.forClass(User::class.java)
+        verify(users).save(saved.capture())
+        assertEquals("Usuario Prueba", saved.value.name)
+        assertEquals("user@example.test", saved.value.email)
+    }
+
     @ParameterizedTest
     @CsvSource(
         "-90.0, -180.0",
@@ -345,6 +422,12 @@ class AlertApiTest {
         type: String = "INCENDIO_FORESTAL",
         level: String = "ROJA"
     ) = """{"type":"$type","level":"$level","message":"Reporte de prueba","latitude":$latitude,"longitude":$longitude}"""
+
+    private fun registerRequestJson(
+        name: String = "Usuario Prueba",
+        email: String = "user@example.test",
+        password: String = "password123"
+    ) = """{"name":"$name","email":"$email","password":"$password"}"""
 
     private fun stubAlertCreation() {
         `when`(alerts.save(any(Alert::class.java))).thenAnswer { invocation ->
