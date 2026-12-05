@@ -2,6 +2,7 @@ package cl.simple
 
 import cl.simple.api.AlertController
 import cl.simple.api.AuthController
+import cl.simple.api.NotificationService
 import cl.simple.api.ReportController
 import cl.simple.model.Alert
 import cl.simple.model.AlertLevel
@@ -61,6 +62,9 @@ class AlertApiTest {
 
     @MockitoBean
     private lateinit var users: UserRepository
+
+    @MockitoBean
+    private lateinit var notificationService: NotificationService
 
     @BeforeEach
     fun prepareUsers() {
@@ -177,6 +181,7 @@ class AlertApiTest {
         assertEquals("ACTIVE", historyCaptor.value.newStatus)
         assertEquals(12L, historyCaptor.value.changedBy)
         assertEquals("Validado para activación", historyCaptor.value.comment)
+        verify(notificationService).notifyReporterOfStatus(pending, AlertStatus.ACTIVE, 12L)
     }
 
     @Test
@@ -216,6 +221,7 @@ class AlertApiTest {
         assertEquals(AlertStatus.PENDING, savedCaptor.value.status)
         assertEquals(AlertLevel.SIN_CLASIFICAR.name, savedCaptor.value.level)
         verify(history).save(any(AlertStatusHistory::class.java))
+        verify(notificationService).notifyModeratorsOfReport(savedCaptor.value)
     }
 
     @Test

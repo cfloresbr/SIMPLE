@@ -6,6 +6,7 @@ import java.time.LocalDateTime
 enum class Role { USER, INSTITUTION, ADMIN }
 enum class AlertStatus { PENDING, VALIDATED, ACTIVE, REJECTED, RESOLVED, EXPIRED }
 enum class AlertLevel { PREVENTIVA, AMARILLA, ROJA, INFORMATIVA, SIN_CLASIFICAR }
+enum class PushDeliveryStatus { PENDING, PROCESSING, SENT, SKIPPED, FAILED }
 
 @Entity
 @Table(name = "users")
@@ -52,4 +53,57 @@ class AlertStatusHistory(
     @Column(name = "changed_by", nullable = false) var changedBy: Long = 0,
     @Column(nullable = false, length = 500) var comment: String = "",
     @Column(name = "changed_at", nullable = false) var changedAt: LocalDateTime = LocalDateTime.now()
+)
+
+@Entity
+@Table(
+    name = "user_notifications",
+    uniqueConstraints = [UniqueConstraint(
+        name = "uk_user_notification_recipient_event",
+        columnNames = ["recipient_id", "event_key"]
+    )],
+    indexes = [Index(name = "idx_user_notification_recipient_created", columnList = "recipient_id, created_at")]
+)
+class UserNotification(
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long = 0,
+    @Column(name = "recipient_id", nullable = false) var recipientId: Long = 0,
+    @Column(name = "alert_id", nullable = false) var alertId: Long = 0,
+    @Column(name = "event_key", nullable = false, length = 140) var eventKey: String = "",
+    @Column(name = "event_type", nullable = false, length = 40) var eventType: String = "",
+    @Column(nullable = false, length = 120) var title: String = "",
+    @Column(nullable = false, length = 500) var body: String = "",
+    @Column(name = "created_at", nullable = false) var createdAt: LocalDateTime = LocalDateTime.now(),
+    @Column(name = "read_at") var readAt: LocalDateTime? = null
+)
+
+/** A Firebase installation can be attached to only one signed-in account at a time. */
+@Entity
+@Table(
+    name = "push_installations",
+    uniqueConstraints = [UniqueConstraint(name = "uk_push_installation_fid", columnNames = ["fid"])],
+    indexes = [Index(name = "idx_push_installation_user", columnList = "user_id")]
+)
+class PushInstallation(
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long = 0,
+    @Column(nullable = false, length = 128) var fid: String = "",
+    @Column(name = "user_id", nullable = false) var userId: Long = 0,
+    @Column(name = "updated_at", nullable = false) var updatedAt: LocalDateTime = LocalDateTime.now()
+)
+
+/** Durable delivery queue: the in-app notification remains the source of truth. */
+@Entity
+@Table(
+    name = "push_notification_outbox",
+    uniqueConstraints = [UniqueConstraint(name = "uk_push_outbox_notification", columnNames = ["notification_id"])],
+    indexes = [Index(name = "idx_push_outbox_due", columnList = "status, next_attempt_at")]
+)
+class PushNotificationOutbox(
+    @Id @GeneratedValue(strategy = GenerationType.IDENTITY) var id: Long = 0,
+    @Column(name = "notification_id", nullable = false) var notificationId: Long = 0,
+    @Column(name = "recipient_id", nullable = false) var recipientId: Long = 0,
+    @Column(name = "event_type", nullable = false, length = 40) var eventType: String = "",
+    @Enumerated(EnumType.STRING) @Column(nullable = false, length = 20) var status: PushDeliveryStatus = PushDeliveryStatus.PENDING,
+    @Column(nullable = false) var attempts: Int = 0,
+    @Column(name = "created_at", nullable = false) var createdAt: LocalDateTime = LocalDateTime.now(),
+    @Column(name = "next_attempt_at", nullable = false) var nextAttemptAt: LocalDateTime = LocalDateTime.now()
 )

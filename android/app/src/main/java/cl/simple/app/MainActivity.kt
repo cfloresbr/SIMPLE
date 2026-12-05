@@ -1,13 +1,18 @@
 package cl.simple.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
+import android.os.Build
 import android.os.Bundle
+import com.google.firebase.messaging.FirebaseMessaging
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.firebase.installations.FirebaseInstallations
+import cl.simple.app.notifications.SimpleFirebaseMessagingService
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,19 +33,26 @@ import androidx.lifecycle.viewModelScope
 import cl.simple.app.data.*
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 
 
 class SimpleViewModel : ViewModel() {
+    var notificationNavigationRequest by mutableStateOf(false)
     var token by mutableStateOf<String?>(null)
     var user by mutableStateOf<UserDto?>(null)
     var alerts by mutableStateOf<List<AlertDto>>(emptyList())
     var publicFeed by mutableStateOf<PublicAlertFeedDto?>(null)
     var history by mutableStateOf<List<AlertHistoryDto>>(emptyList())
     var summary by mutableStateOf<ReportSummaryDto?>(null)
+    var notifications by mutableStateOf<List<NotificationDto>>(emptyList())
+    var unreadNotifications by mutableStateOf(0L)
     var error by mutableStateOf<String?>(null)
     var alertsError by mutableStateOf<String?>(null)
     var summaryError by mutableStateOf<String?>(null)
     var historyError by mutableStateOf<String?>(null)
+    var notificationsError by mutableStateOf<String?>(null)
     var createError by mutableStateOf<String?>(null)
     var createSuccess by mutableStateOf<String?>(null)
     var publicFeedError by mutableStateOf<String?>(null)
@@ -49,9 +61,10 @@ class SimpleViewModel : ViewModel() {
     var publicFeedLoading by mutableStateOf(false)
     var summaryLoading by mutableStateOf(false)
     var historyLoading by mutableStateOf(false)
+    var notificationsLoading by mutableStateOf(false)
 
     val dashboardLoading: Boolean
-        get() = alertsLoading || publicFeedLoading || summaryLoading
+        get() = alertsLoading || publicFeedLoading || summaryLoading || notificationsLoading
 
     val isBusy: Boolean
         get() = loading || dashboardLoading || historyLoading
@@ -164,10 +177,62 @@ class SimpleViewModel : ViewModel() {
         }
     }
 
+    fun loadNotifications() = viewModelScope.launch {
+        val currentToken = token ?: return@launch
+        if (notificationsLoading) return@launch
+        notificationsLoading = true
+        try {
+            safeApiCall {
+                ApiClient.api.notifications("Bearer $currentToken")
+            }.onSuccess {
+                notifications = it.items
+                unreadNotifications = it.unreadCount
+                notificationsError = null
+            }.onFailure {
+                notificationsError = it.toSimpleMessage("No fue posible cargar los avisos de SIMPLE.")
+            }
+        } finally {
+            notificationsLoading = false
+        }
+    }
+
+    fun markNotificationRead(id: Long) = viewModelScope.launch {
+        val currentToken = token ?: return@launch
+        safeApiCall {
+            ApiClient.api.markNotificationRead("Bearer $currentToken", id)
+        }.onSuccess { updated ->
+            val wasUnread = notifications.any { it.id == updated.id && it.readAt == null }
+            notifications = notifications.map { if (it.id == updated.id) updated else it }
+            if (wasUnread) unreadNotifications = (unreadNotifications - 1).coerceAtLeast(0)
+            notificationsError = null
+        }.onFailure {
+            notificationsError = it.toSimpleMessage("No fue posible actualizar el aviso.")
+        }
+    }
+
     fun refreshDashboard() {
         loadAlerts()
         loadSummary()
         loadPublicFeed()
+        loadNotifications()
+    }
+
+    fun registerPushInstallation() = viewModelScope.launch {
+        val currentToken = token ?: return@launch
+        try {
+            registerFirebaseMessaging()
+            val fid = currentFirebaseInstallationId()
+            safeApiCall {
+                ApiClient.api.registerPushInstallation(
+                    "Bearer $currentToken",
+                    PushInstallationRequest(fid)
+                )
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // Push is optional; the signed-in session and in-app inbox remain usable.
+        }
     }
 
     fun clearCreateSuccess() {
@@ -301,12 +366,25 @@ class SimpleViewModel : ViewModel() {
     }
 
     fun logout() {
+        val currentToken = token
+        if (currentToken != null) {
+            viewModelScope.launch {
+                try {
+                    val fid = currentFirebaseInstallationId()
+                    ApiClient.api.unregisterPushInstallation("Bearer $currentToken", fid)
+                } catch (_: Exception) {
+                    // A later sign-in rebinds this installation to the active account.
+                }
+            }
+        }
         token = null
         user = null
         alerts = emptyList()
         publicFeed = null
         history = emptyList()
         summary = null
+        notifications = emptyList()
+        unreadNotifications = 0
         error = null
         createError = null
         createSuccess = null
@@ -314,12 +392,86 @@ class SimpleViewModel : ViewModel() {
         alertsError = null
         summaryError = null
         historyError = null
+        notificationsError = null
     }
+}
+
+private suspend fun registerFirebaseMessaging() = suspendCancellableCoroutine<Unit> { continuation ->
+    FirebaseMessaging.getInstance().register()
+        .addOnSuccessListener {
+            if (continuation.isActive) continuation.resume(Unit)
+        }
+        .addOnFailureListener { failure ->
+            if (continuation.isActive) continuation.resumeWithException(failure)
+        }
+}
+
+private suspend fun currentFirebaseInstallationId(): String = suspendCancellableCoroutine { continuation ->
+    FirebaseInstallations.getInstance().id
+        .addOnSuccessListener { fid ->
+            if (continuation.isActive) continuation.resume(fid)
+        }
+        .addOnFailureListener { failure ->
+            if (continuation.isActive) continuation.resumeWithException(failure)
+        }
 }
 
 @Composable
 fun SimpleApp(vm: SimpleViewModel) {
     var showPublicFeed by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val permissionPreferences = remember {
+        context.getSharedPreferences("simple_notification_settings", android.content.Context.MODE_PRIVATE)
+    }
+    var canPostNotifications by remember {
+        mutableStateOf(
+            Build.VERSION.SDK_INT < 33 ||
+                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var showNotificationPermissionRationale by remember { mutableStateOf(false) }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> canPostNotifications = granted }
+
+    LaunchedEffect(vm.token, canPostNotifications) {
+        if (vm.token == null) return@LaunchedEffect
+        if (canPostNotifications) {
+            vm.registerPushInstallation()
+        } else if (
+            Build.VERSION.SDK_INT >= 33 &&
+            !permissionPreferences.getBoolean("permission_requested", false)
+        ) {
+            showNotificationPermissionRationale = true
+        }
+    }
+
+    if (showNotificationPermissionRationale) {
+        AlertDialog(
+            onDismissRequest = {
+                permissionPreferences.edit().putBoolean("permission_requested", true).apply()
+                showNotificationPermissionRationale = false
+            },
+            title = { Text("Recibe avisos de SIMPLE") },
+            text = {
+                Text("Puedes recibir una notificación del dispositivo cuando haya una actualización de tus reportes o un nuevo reporte pendiente. Los avisos no son alertas públicas ni reemplazan los canales oficiales.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    permissionPreferences.edit().putBoolean("permission_requested", true).apply()
+                    showNotificationPermissionRationale = false
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("Continuar") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    permissionPreferences.edit().putBoolean("permission_requested", true).apply()
+                    showNotificationPermissionRationale = false
+                }) { Text("Ahora no") }
+            }
+        )
+    }
+
     MaterialTheme {
         when {
             vm.token != null -> HomeScreen(vm)
@@ -438,6 +590,7 @@ fun LoginScreen(vm: SimpleViewModel, onPublicFeed: () -> Unit) {
 fun HomeScreen(vm: SimpleViewModel) {
     var selectedSection by remember { mutableStateOf(0) }
     var showCreate by remember { mutableStateOf(false) }
+    var showNotifications by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var selectedHistoryAlertId by remember { mutableStateOf<Long?>(null) }
     var includeLocation by remember { mutableStateOf(false) }
@@ -447,6 +600,14 @@ fun HomeScreen(vm: SimpleViewModel) {
     var locationJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val locationContext = LocalContext.current
     val locationScope = rememberCoroutineScope()
+
+    LaunchedEffect(vm.notificationNavigationRequest) {
+        if (vm.notificationNavigationRequest) {
+            showNotifications = true
+            vm.loadNotifications()
+            vm.notificationNavigationRequest = false
+        }
+    }
 
     val requestLocationFix: () -> Unit = {
         locationJob?.cancel()
@@ -519,6 +680,15 @@ fun HomeScreen(vm: SimpleViewModel) {
                     )
                 },
                 actions = {
+                    TextButton(
+                        onClick = {
+                            showNotifications = true
+                            vm.loadNotifications()
+                        },
+                        enabled = !vm.notificationsLoading
+                    ) {
+                        Text(if (vm.unreadNotifications > 0) "Avisos (${vm.unreadNotifications})" else "Avisos")
+                    }
                     TextButton(
                         onClick = vm::refreshDashboard,
                         enabled = !vm.dashboardLoading
@@ -1066,6 +1236,65 @@ fun HomeScreen(vm: SimpleViewModel) {
             }
         )
     }
+
+    if (showNotifications) {
+        AlertDialog(
+            onDismissRequest = { showNotifications = false },
+            title = { Text("Avisos de SIMPLE") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        when (vm.user?.role?.uppercase()) {
+                            "USER" -> "Avisos privados de SIMPLE sobre el estado de tus reportes. No son alertas públicas ni confirman que organismos externos hayan recibido el reporte."
+                            "INSTITUTION", "ADMIN" -> "Avisos internos de SIMPLE sobre reportes pendientes de revisión. No son alertas públicas ni confirman despacho a organismos externos."
+                            else -> "Avisos de SIMPLE sobre reportes. No son alertas públicas ni confirman contacto con organismos externos."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    TextButton(
+                        onClick = vm::loadNotifications,
+                        enabled = !vm.notificationsLoading
+                    ) { Text("Actualizar avisos") }
+                    vm.notificationsError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                    if (vm.notificationsLoading) {
+                        CircularProgressIndicator()
+                    } else if (vm.notifications.isEmpty() && vm.notificationsError == null) {
+                        Text("No tienes avisos por ahora.")
+                    }
+                    LazyColumn(
+                        modifier = Modifier.heightIn(max = 360.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(vm.notifications, key = { it.id }) { notice ->
+                            Card(modifier = Modifier.fillMaxWidth()) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(notice.title, style = MaterialTheme.typography.titleSmall)
+                                    Text(notice.body)
+                                    Text(notice.createdAt, style = MaterialTheme.typography.bodySmall)
+                                    if (notice.readAt == null) {
+                                        TextButton(
+                                            onClick = { vm.markNotificationRead(notice.id) },
+                                            enabled = !vm.notificationsLoading
+                                        ) { Text("Marcar como leído") }
+                                    } else {
+                                        Text("Leído", style = MaterialTheme.typography.bodySmall)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotifications = false }) { Text("Cerrar") }
+            }
+        )
+    }
 }
 
 private data class SafetyArticle(
@@ -1424,7 +1653,7 @@ private fun SettingsScreen(vm: SimpleViewModel, modifier: Modifier = Modifier) {
             }
         }
         Text(
-            "La edición de datos de cuenta y las preferencias de notificación se incorporarán en sus etapas correspondientes.",
+            "Los avisos internos de SIMPLE están disponibles en el botón Avisos. Las preferencias por tipo de aviso todavía no están disponibles.",
             style = MaterialTheme.typography.bodyMedium
         )
     }
@@ -1500,8 +1729,29 @@ private fun SelectField(
 }
 
 class MainActivity : ComponentActivity() {
+    private lateinit var simpleViewModel: SimpleViewModel
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { SimpleApp(SimpleViewModel()) }
+        SimpleFirebaseMessagingService.ensureChannel(this)
+        simpleViewModel = SimpleViewModel()
+        consumeNotificationIntent(intent)
+        setContent { SimpleApp(simpleViewModel) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        consumeNotificationIntent(intent)
+    }
+
+    private fun consumeNotificationIntent(intent: Intent?) {
+        val shouldOpenInbox = intent?.getBooleanExtra(
+            SimpleFirebaseMessagingService.EXTRA_OPEN_NOTIFICATIONS,
+            false
+        ) == true || intent?.getStringExtra("screen") == "notifications"
+        if (shouldOpenInbox && ::simpleViewModel.isInitialized) {
+            simpleViewModel.notificationNavigationRequest = true
+        }
     }
 }

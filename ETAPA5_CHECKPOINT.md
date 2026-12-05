@@ -71,4 +71,4 @@ Actualizar este checkpoint con archivos, decisiones, pruebas/resultados y pendie
 - Prueba selectiva de `AlertApiTest` ejecutada por la usuaria: `BUILD SUCCESSFUL in 24s`. El informe XML refleja 26 casos, 0 fallos, 0 errores y 0 omitidos; incluye los casos de registro y marejadas añadidos.
 - Suite backend completa ejecutada por la usuaria: `BUILD SUCCESSFUL in 33s`. Los informes XML registran 66 casos en total: `AlertApiTest` 26, `AlertPersistenceIntegrationTest` 1, `AlertTransitionMatrixTest` 30 y `JwtSecurityTest` 9; 0 fallos, 0 errores y 0 omitidos. Incluye las pruebas nuevas de registro y marejadas.
 - El informe maestro se actualizó en una copia fechada `Informe_Maestro_Actualizado_SIMPLE_2026-11-27.docx`; el archivo fuente del 20-10-2026 se conservó intacto.
-- Sin escrituras en `simple_db`. `git diff --check` sin errores. Los cambios del checkpoint y las pruebas siguen locales en `etapa5`, sin commit ni push.
+- Sin escrituras en `simple_db`. `git diff --check` sin errores. Este cierre quedó publicado en `etapa5` mediante `532575d` (27-11-2026); la rama local/remota quedó sincronizada antes de iniciar etapa 6.

@@ -1,6 +1,7 @@
 package cl.simple
 
 import cl.simple.api.AlertController
+import cl.simple.api.NotificationService
 import cl.simple.api.ReportController
 import cl.simple.model.Alert
 import cl.simple.model.AlertLevel
@@ -54,6 +55,9 @@ class JwtSecurityTest {
 
     @MockitoBean
     private lateinit var users: UserRepository
+
+    @MockitoBean
+    private lateinit var notificationService: NotificationService
 
     private val user = User(id = 5, name = "Usuario prueba", email = "user.jwt@example.test", role = Role.USER)
     private val institution = User(id = 7, name = "Institución prueba", email = "institution.jwt@example.test", role = Role.INSTITUTION)

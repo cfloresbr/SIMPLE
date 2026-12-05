@@ -1,6 +1,7 @@
 package cl.simple
 
 import cl.simple.api.AlertController
+import cl.simple.api.NotificationService
 import cl.simple.api.ReportController
 import cl.simple.model.Alert
 import cl.simple.model.AlertLevel
@@ -64,6 +65,9 @@ class AlertTransitionMatrixTest {
 
     @MockitoBean
     private lateinit var users: UserRepository
+
+    @MockitoBean
+    private lateinit var notificationService: NotificationService
 
     @org.junit.jupiter.api.BeforeEach
     fun prepareInstitution() {

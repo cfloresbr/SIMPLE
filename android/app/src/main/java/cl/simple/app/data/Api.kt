@@ -72,6 +72,23 @@ data class ReportSummaryDto(
     val expired: Int
 )
 
+data class NotificationDto(
+    val id: Long,
+    val alertId: Long,
+    val eventType: String,
+    val title: String,
+    val body: String,
+    val createdAt: String,
+    val readAt: String?
+)
+
+data class NotificationInboxDto(
+    val unreadCount: Long,
+    val items: List<NotificationDto>
+)
+data class PushInstallationRequest(val fid: String)
+data class PushInstallationResponse(val registered: Boolean)
+
 interface SimpleApi {
     @POST("api/auth/login")
     suspend fun login(@Body body: LoginRequest): AuthResponse
@@ -127,6 +144,27 @@ interface SimpleApi {
 
     @GET("api/reports/summary")
     suspend fun summary(@Header("Authorization") token: String): ReportSummaryDto
+
+    @GET("api/notifications")
+    suspend fun notifications(@Header("Authorization") token: String): NotificationInboxDto
+
+    @POST("api/notifications/{id}/read")
+    suspend fun markNotificationRead(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long
+    ): NotificationDto
+
+    @POST("api/notifications/devices")
+    suspend fun registerPushInstallation(
+        @Header("Authorization") token: String,
+        @Body body: PushInstallationRequest
+    ): PushInstallationResponse
+
+    @DELETE("api/notifications/devices/{fid}")
+    suspend fun unregisterPushInstallation(
+        @Header("Authorization") token: String,
+        @Path("fid") fid: String
+    )
 }
 
 object ApiClient {

@@ -21,6 +21,8 @@ replay_pid*.log
 !.env.example
 **/application-local.properties
 **/application-*.local.properties
+**/*service-account*.json
+**/firebase-adminsdk*.json
 
 # OS files
 .DS_Store

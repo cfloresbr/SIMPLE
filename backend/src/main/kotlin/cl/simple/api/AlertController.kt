@@ -67,7 +67,8 @@ data class AlertActionReq(val comment: String? = null)
 class AlertController(
     private val alerts: AlertRepository,
     private val users: UserRepository,
-    private val history: AlertStatusHistoryRepository
+    private val history: AlertStatusHistoryRepository,
+    private val notificationService: NotificationService
 ) {
     @GetMapping
     fun list(): List<AlertDto> {
@@ -175,6 +176,7 @@ class AlertController(
                 changedAt = now
             )
         )
+        if (isPublicReport) notificationService.notifyModeratorsOfReport(saved)
         return dto(saved, includeActorIds = actor.role in setOf(Role.INSTITUTION, Role.ADMIN))
     }
 
@@ -253,6 +255,7 @@ class AlertController(
                 changedAt = now
             )
         )
+        notificationService.notifyReporterOfStatus(saved, target, actor.id)
         return dto(saved, includeActorIds = true)
     }
 

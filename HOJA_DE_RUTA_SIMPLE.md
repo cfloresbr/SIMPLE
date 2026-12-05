@@ -23,8 +23,8 @@ Las etapas 1 a 3 están cerradas según sus documentos de checkpoint. La secuenc
 | 2. Seguridad y flujo de estados | JWT/permisos, matriz de transiciones, coherencia del resumen con MySQL y validación de interfaz por rol. | Cerrada y publicada; ver `ETAPA2_PLAN.md`. |
 | 3. Entradas, errores y recuperación | Validación de coordenadas, errores de API, desconexión/reintento y regresión backend/Android. | Cerrada y publicada; ver `ETAPA3_CHECKPOINT.md` y `ETAPA3_PLAN.md`. |
 | 4. Flujo principal completo y brechas de producto | Corroborar lo existente y cerrar brechas del flujo de alertas por tipo y rol; para `USER`, mostrar primero información preventiva, luego Alertas y Configuración. Para institución, conservar gestión, Reportes y Configuración. | Fases 4.1–4.6 cerradas y validadas localmente el 17-11-2026. Sin publicación oficial ni despacho externo. Ver `ETAPA4_CHECKPOINT.md`, `CRITERIOS_NIVELES_ALERTA.md` y `ARQUITECTURA_ALERTAMIENTO_TEMPRANO.md`. |
-| 5. Reportes, ubicación y datos de análisis | Consulta institucional de reportes en la app; ubicación, duración, nivel y actor institucional en alertas; consistencia de los datos relacionados. | En curso. Auditoría 5.1: backend conserva metadatos de actor y ciclo de vida, pero la API/UI no los presentan; ubicación del cliente siempre nula. Primer corte: exponer tiempos y actor sin datos personales adicionales. Captura GPS optativa queda en subfase separada. Ver `ETAPA5_CHECKPOINT.md`. |
-| 6. Notificaciones y preferencias | Avisos internos de recepción/revisión separados de alertas públicas validadas; entrega, acuse, reintentos, expiración, recuperación y preferencias. | Pendiente; no confundir registro local con entrega a Bomberos ni con alerta pública oficial. Requiere canal y destinatario acordados. |
+| 5. Reportes, ubicación y datos de análisis | Consulta institucional de reportes en la app; ubicación, duración, nivel y actor institucional en alertas; consistencia de los datos relacionados. | Cerrada localmente el 27-11-2026; 66 pruebas backend aprobadas, APK compilado y revisión visual confirmada previamente. Cobertura de registro y marejadas validada; ver `ETAPA5_CHECKPOINT.md`. |
+| 6. Notificaciones de dispositivo y preferencias | Conservar la bandeja privada dentro de SIMPLE y añadir avisos visibles del sistema cuando la app esté en segundo plano/cerrada; entrega, acuse, reintentos y preferencias. | En desarrollo en rama local `etapa6`, basada en `532575d`. Bandeja en app: 75 pruebas backend aprobadas y revisión visual anterior. En staging se confirmaron `REPORT_RECEIVED` (USER→moderador, `SENT`, 5 intentos controlados) y `REPORT_STATUS_CHANGED` (moderador→USER, `SENT`, 1 intento), con recepción y apertura de Avisos con la app abierta, en segundo plano y cerrada (03–05-12-2026); `simple_db` no se usó. Queda validar permiso denegado, recuperación/rotación de instalación, preferencias y revisión de seguridad/diff. Avisos públicos siguen diferidos. Ver `ETAPA6_CHECKPOINT.md`. |
 | 7. Cuenta y formularios | Edición de correo/contraseña y estandarización de campos, controles de contraseña y selectores. | Pendiente. |
 | 8. Reportes y derivación temprana de incendios | Reporte ciudadano forestal/estructural, entrega temprana al operador/destinatario competente, correlación sin fusionar reportes y publicación pública solo validada. | Futuro; no esperar un conteo fijo para mostrar el reporte al operador. Definir convenio, destinatario, geografía, acuse, guardia y canal de respaldo antes del despacho real. |
 | 9. Terremoto con sensores | Detección temprana distribuida con acelerómetros, clasificación local, correlación espacio-temporal en servidor y estimación de evento. | Futuro; modo sombra y comparación con CSN antes de alertar públicamente. Umbrales deben calibrarse con teléfonos/densidad y datos chilenos, no copiarse de Sismo Detector/MyShake. |
@@ -70,12 +70,34 @@ Consolidar una aplicación utilizable según los roles y tipos de alerta definid
 - Persistencia e historial concuerdan para los casos validados; las pruebas no alteran alertas ajenas a las elegidas.
 - Compilaciones y pruebas aplicables registradas; checkpoint actualizado antes del commit/push.
 
-## Etapa 5 — Reportes, ubicación y datos de análisis
+## Etapa 5 — Reportes, ubicación y datos de análisis — cerrada localmente
 
-1. **5.1 Auditoría de campos y exposición — completada:** `alerts` persiste creador/último actor, `activatedAt`, `resolvedAt`, `expiresAt`, nivel y coordenadas. El DTO actual solo expone tipo, nivel, mensaje, estado, fecha de creación y coordenadas. Android siempre envía coordenadas `null`. `ReportsScreen` ya lista reportes y agrega resumen institucional; el resumen es global para `INSTITUTION`/`ADMIN`.
-2. **5.2 Ciclo de vida y actor — en desarrollo:** exponer campos existentes, presentar el ID de cuenta responsable a moderadores sin correo, nombre ni ubicación personal adicional. Mostrar activación/resolución/vencimiento solo cuando estén registrados; no insinuar expiración automática.
-3. **5.3 Ubicación reportada por la persona — pendiente:** diseñar captura en primer plano, optativa y solicitada solo al enviar un reporte; explicar el uso, permitir continuar sin ubicación y mostrar el resultado antes del envío. Validar permiso denegado, proveedor apagado y ubicación desactualizada. No integrar seguimiento en segundo plano.
-4. **5.4 Coherencia y privacidad — pendiente:** comprobar visibilidad por rol, fechas tras los cambios de estado y consistencia de conteos; usar H2/datos sintéticos, no escrituras de prueba en `simple_db`.
+El checkpoint del 27-11-2026 registra los subcortes de ciclo de vida, captura optativa y privacidad; la usuaria confirmó la revisión de la app. La suite backend completa informó 66 casos, sin fallos, errores ni omisiones. Se agregaron además pruebas de validación de registro y rechazo de coordenadas en marejadas. No se escribieron datos de prueba en `simple_db`. El commit de cierre de esa tanda es `532575d` en `etapa5`; el Informe Maestro tiene copia fechada `2026-11-27` y conserva el original.
+
+## Etapa 6 — Notificaciones de dispositivo y preferencias
+
+### Objetivo y límites
+
+Conservar avisos persistentes dentro de SIMPLE y agregar un canal de notificación visible en Android para eventos que ocurren en el servidor mientras la app está en segundo plano o cerrada. Para ese caso se recomienda Firebase Cloud Messaging (FCM), con notificación Android y canal por categoría. `AlarmManager`/alarmas exactas son para tareas locales programadas con hora precisa, no para enterarse de eventos remotos.
+
+Separar tres destinos: actualización privada del reporte al reportante; aviso de revisión interna a moderadores; y eventual alerta pública a la población. Los dos primeros pueden ser el primer flujo FCM tras tener infraestructura y consentimiento. Los reportes no verificados no deben generar push público. Una alerta pública futura requiere fuente oficial, operador autorizado, zona, vigencia y cancelación. Ni push ni sonido confirman que la persona recibió o actuó; SIMPLE no sustituye SAE/SNAM ni llamadas de emergencia.
+
+### Subfases
+
+1. **6.1 Avisos persistentes en SIMPLE — implementada, validación visual pendiente:** entidad y API autenticadas; destinatarios por cuenta; bandeja en Android, contador y acuse de lectura. Esto continúa como registro accesible aunque la persona cierre la notificación del sistema.
+2. **6.2 Contrato de notificación Android/FCM — recepción y navegación validadas en staging:** el proyecto Android incluye Firebase Messaging, permiso runtime en API 33+, canal del sistema y registro autenticado del FID después de registrar la instalación en FCM. Compilación e instalación correctas; `REPORT_RECEIVED` y `REPORT_STATUS_CHANGED` llegaron al emulador; se confirmó recepción con la app abierta, en segundo plano y cerrada, y al tocar la notificación abrió Avisos. Falta probar permiso denegado y reconexión.
+3. **6.3 Infraestructura FCM — configurada para staging:** proyecto Firebase `simple-f9a41`, app Android `cl.simple.app` y credencial de servidor externa al repositorio se usaron para las entregas aisladas; `APP_PUSH_ENABLED` debe continuar apagado por defecto y no debe usarse con `simple_db`. No incorporar la cuenta de servicio al repositorio.
+4. **6.4 Eventos iniciales y acciones — validada en staging:** `REPORT_RECEIVED` al moderador y `REPORT_STATUS_CHANGED` al reportante llegaron con estado `SENT`; abrir la notificación conduce a Avisos. Marcar leído no cierra ni modifica el reporte y el cambio institucional sigue siendo interno, no una publicación oficial.
+5. **6.5 Fiabilidad y preferencias — parcial:** hay outbox persistente, bloqueo de filas para despacho y hasta cinco intentos con espera creciente; se añadió registro limitado a código de error y estado HTTP, sin datos sensibles. Falta probar preferencias, instalación inválida/rotada, recuperación y duplicados; FCM no confirma lectura ni acción humana.
+6. **6.6 Push público de emergencia — diferido:** solo después de modelar alerta pública independiente del reporte interno, fuente oficial, operador autorizado, segmentación geográfica y ciclo de actualización/cancelación. No hacer broadcast público de estados actuales `ACTIVE`.
+7. **6.7 Cierre — pendiente:** staging aislado; recepción foreground/background/cerrada validada. Faltan permiso denegado, desconexión/reconexión, token rotado, duplicado, recuperación/reintento y expiración. Actualizar checkpoint e Informe Maestro al cerrar la etapa.
+
+### Referencias técnicas de etapa 6
+
+- [Android: permiso de notificaciones en Android 13+](https://developer.android.com/develop/ui/views/notifications/notification-permission) y [canales de notificación](https://developer.android.com/develop/ui/views/notifications/channels).
+- [Firebase: prioridad de mensajes FCM en Android](https://firebase.google.com/docs/cloud-messaging/android-message-priority) y [recepción en Android](https://firebase.google.com/docs/cloud-messaging/android/receive-messages).
+- [Firebase Admin SDK: configuración de servidor y credenciales](https://firebase.google.com/docs/admin/setup) y [FCM HTTP v1: envío autenticado](https://firebase.google.com/docs/cloud-messaging/send/v1-api).
+- [Android: AlarmManager y alarmas exactas](https://developer.android.com/develop/background-work/services/alarms); reservar para eventos locales programados con horario preciso, no para avisos originados en el servidor.
 
 ## Requisitos transversales de seguridad de datos
 
@@ -86,9 +108,9 @@ Consolidar una aplicación utilizable según los roles y tipos de alerta definid
 - No guardar claves, tokens, datos personales innecesarios ni credenciales en Git o en checkpoints.
 - No habilitar analítica para terceros ni exportaciones con datos personales hasta definir finalidad, permisos, minimización/desidentificación, retención, trazabilidad y revisión de requisitos aplicables en la etapa 12.
 
-## Exclusiones explícitas hasta sus etapas
+## Funciones pendientes hasta completar sus etapas
 
-Notificaciones push completas, detección sísmica por sensores, radio/periféricos, umbral de múltiples reportantes, nuevas alertas e integración de RUT no se considerarán implementadas por aparecer aquí. Cada una requiere su propio diseño, evaluación de factibilidad, protección de datos y validación.
+La planificación no significa que una función ya esté implementada. El push de dispositivo sigue pendiente de 6.2–6.5 y requiere proyecto Firebase, credenciales de servidor protegidas, permisos del usuario y pruebas aisladas. Detección sísmica por sensores, radio/periféricos, umbral de múltiples reportantes, nuevos tipos de alerta e integración de RUT también requieren diseño, factibilidad, protección de datos y validación en sus etapas.
 
 ## Fuentes de seguimiento
 

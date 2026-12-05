@@ -6,8 +6,10 @@ import cl.simple.model.AlertStatus
 import cl.simple.model.AlertStatusHistory
 import cl.simple.model.Role
 import cl.simple.model.User
+import cl.simple.model.UserNotification
 import cl.simple.repo.AlertRepository
 import cl.simple.repo.AlertStatusHistoryRepository
+import cl.simple.repo.UserNotificationRepository
 import cl.simple.repo.UserRepository
 import jakarta.persistence.EntityManager
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -26,6 +28,7 @@ class AlertPersistenceIntegrationTest @Autowired constructor(
     private val users: UserRepository,
     private val alerts: AlertRepository,
     private val history: AlertStatusHistoryRepository,
+    private val notifications: UserNotificationRepository,
     private val entityManager: EntityManager
 ) {
     @Test
@@ -61,11 +64,23 @@ class AlertPersistenceIntegrationTest @Autowired constructor(
                 changedAt = changedAt
             )
         )
+        val notification = notifications.saveAndFlush(
+            UserNotification(
+                recipientId = user.id,
+                alertId = alert.id,
+                eventKey = "alert:${alert.id}:test:user:${user.id}",
+                eventType = "REPORT_RECEIVED",
+                title = "Nuevo reporte interno",
+                body = "Reporte de prueba pendiente de revisión.",
+                createdAt = changedAt
+            )
+        )
 
         entityManager.clear()
 
         val persistedAlert = alerts.findById(alert.id).orElseThrow()
         val persistedHistory = history.findAllByAlertIdOrderByChangedAtDesc(alert.id).single()
+        val persistedNotification = notifications.findById(notification.id).orElseThrow()
 
         assertEquals(AlertStatus.PENDING, persistedAlert.status)
         assertEquals("Synthetic persistence test", persistedAlert.message)
@@ -74,5 +89,9 @@ class AlertPersistenceIntegrationTest @Autowired constructor(
         assertEquals(AlertStatus.PENDING.name, persistedHistory.newStatus)
         assertEquals(user.id, persistedHistory.changedBy)
         assertNotNull(persistedHistory.changedAt)
+        assertEquals(user.id, persistedNotification.recipientId)
+        assertEquals(alert.id, persistedNotification.alertId)
+        assertEquals("REPORT_RECEIVED", persistedNotification.eventType)
+        assertEquals(null, persistedNotification.readAt)
     }
 }
