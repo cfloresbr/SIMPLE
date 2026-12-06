@@ -7,12 +7,15 @@ import cl.simple.model.User
 import cl.simple.repo.PushInstallationRepository
 import cl.simple.repo.PushNotificationOutboxRepository
 import cl.simple.repo.UserRepository
+import cl.simple.repo.UserNotificationPreferenceRepository
 import com.google.auth.oauth2.GoogleCredentials
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.AndroidConfig
+import com.google.firebase.messaging.AndroidNotification
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingException
+import com.google.firebase.messaging.MessagingErrorCode
 import com.google.firebase.messaging.Message
 import com.google.firebase.messaging.Notification
 import jakarta.transaction.Transactional
@@ -138,6 +141,11 @@ class FirebaseAdminPushSender(private val messaging: FirebaseMessaging) : PushSe
                 AndroidConfig.builder()
                     .setPriority(AndroidConfig.Priority.NORMAL)
                     .setTtl(7L * 24 * 60 * 60 * 1000)
+                    .setNotification(
+                        AndroidNotification.builder()
+                            .setTag("simple-delivery-$deliveryId")
+                            .build()
+                    )
                     .build()
             )
             .build()
@@ -188,6 +196,7 @@ class PushOutboxTransactions(
 class PushOutboxDispatcher(
     private val transactions: PushOutboxTransactions,
     private val installations: PushInstallationRepository,
+    private val preferences: UserNotificationPreferenceRepository,
     private val sender: PushSender
 ) {
     private val logger = LoggerFactory.getLogger(javaClass)
@@ -195,37 +204,80 @@ class PushOutboxDispatcher(
     @Scheduled(fixedDelayString = "\${app.push.dispatch-interval-ms:15000}")
     fun dispatchDue() {
         transactions.claimDue().forEach { delivery ->
+            val savedPreferences = preferences.findById(delivery.recipientId).orElse(null)
+            val pushEnabledForEvent = when (delivery.eventType) {
+                "REPORT_RECEIVED" -> savedPreferences?.reportReceivedEnabled ?: true
+                "REPORT_STATUS_CHANGED" -> savedPreferences?.reportStatusChangedEnabled ?: true
+                else -> false
+            }
+            if (!pushEnabledForEvent) {
+                transactions.finish(delivery.id, PushDeliveryStatus.SKIPPED)
+                return@forEach
+            }
             val recipients = installations.findAllByUserId(delivery.recipientId)
             if (recipients.isEmpty()) {
                 transactions.finish(delivery.id, PushDeliveryStatus.SKIPPED)
                 return@forEach
             }
-            try {
-                recipients.forEach { sender.send(it.fid, delivery.eventType, delivery.id) }
-                transactions.finish(delivery.id, PushDeliveryStatus.SENT)
-            } catch (failure: Exception) {
-                val retryAt = if (delivery.attempts < MAX_ATTEMPTS) {
-                    LocalDateTime.now().plusSeconds((30L shl (delivery.attempts - 1).coerceIn(0, 7)))
-                } else null
-                val state = if (retryAt == null) PushDeliveryStatus.FAILED else PushDeliveryStatus.PENDING
-                transactions.finish(delivery.id, state, retryAt)
-                val safeErrorCode = when (failure) {
-                    is FirebaseMessagingException ->
-                        failure.messagingErrorCode?.name ?: failure.errorCode.toString()
-                    else -> failure.javaClass.simpleName
+
+            var sentCount = 0
+            var invalidInstallationCount = 0
+            var retryableFailure: Exception? = null
+
+            recipients.forEach { installation ->
+                try {
+                    sender.send(installation.fid, delivery.eventType, delivery.id)
+                    sentCount += 1
+                } catch (failure: FirebaseMessagingException) {
+                    if (failure.messagingErrorCode == MessagingErrorCode.UNREGISTERED) {
+                        invalidInstallationCount += installations.deleteByFidAndUserId(
+                            installation.fid,
+                            delivery.recipientId
+                        ).toInt()
+                    } else if (retryableFailure == null) {
+                        retryableFailure = failure
+                    }
+                } catch (failure: Exception) {
+                    if (retryableFailure == null) retryableFailure = failure
                 }
-                val safeHttpStatus = (failure as? FirebaseMessagingException)
-                    ?.httpResponse
-                    ?.statusCode
-                    ?.toString() ?: "n/a"
+            }
+
+            if (invalidInstallationCount > 0) {
                 logger.warn(
-                    "SIMPLE push delivery {} failed on attempt {} (code={}, http={}).",
-                    delivery.id,
-                    delivery.attempts,
-                    safeErrorCode,
-                    safeHttpStatus
+                    "SIMPLE removed {} unregistered FCM installation(s) for push delivery {}.",
+                    invalidInstallationCount,
+                    delivery.id
                 )
             }
+
+            val failure = retryableFailure
+            if (failure == null) {
+                val finalStatus = if (sentCount > 0) PushDeliveryStatus.SENT else PushDeliveryStatus.SKIPPED
+                transactions.finish(delivery.id, finalStatus)
+                return@forEach
+            }
+
+            val retryAt = if (delivery.attempts < MAX_ATTEMPTS) {
+                LocalDateTime.now().plusSeconds((30L shl (delivery.attempts - 1).coerceIn(0, 7)))
+            } else null
+            val state = if (retryAt == null) PushDeliveryStatus.FAILED else PushDeliveryStatus.PENDING
+            transactions.finish(delivery.id, state, retryAt)
+            val safeErrorCode = when (failure) {
+                is FirebaseMessagingException ->
+                    failure.messagingErrorCode?.name ?: failure.errorCode.toString()
+                else -> failure.javaClass.simpleName
+            }
+            val safeHttpStatus = (failure as? FirebaseMessagingException)
+                ?.httpResponse
+                ?.statusCode
+                ?.toString() ?: "n/a"
+            logger.warn(
+                "SIMPLE push delivery {} failed on attempt {} (code={}, http={}).",
+                delivery.id,
+                delivery.attempts,
+                safeErrorCode,
+                safeHttpStatus
+            )
         }
     }
 

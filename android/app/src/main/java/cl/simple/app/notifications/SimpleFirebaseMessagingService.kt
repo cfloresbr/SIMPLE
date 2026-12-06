@@ -42,7 +42,9 @@ class SimpleFirebaseMessagingService : FirebaseMessagingService() {
 
         try {
             NotificationManagerCompat.from(this).notify(
-                message.messageId?.hashCode() ?: System.currentTimeMillis().toInt(),
+                message.data["deliveryId"]?.toLongOrNull()?.hashCode()
+                    ?: message.messageId?.hashCode()
+                    ?: System.currentTimeMillis().toInt(),
                 notification
             )
         } catch (_: SecurityException) {

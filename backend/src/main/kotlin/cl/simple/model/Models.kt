@@ -107,3 +107,13 @@ class PushNotificationOutbox(
     @Column(name = "created_at", nullable = false) var createdAt: LocalDateTime = LocalDateTime.now(),
     @Column(name = "next_attempt_at", nullable = false) var nextAttemptAt: LocalDateTime = LocalDateTime.now()
 )
+
+/** Per-account push preferences. The in-app notification inbox is never filtered by these settings. */
+@Entity
+@Table(name = "user_notification_preferences")
+class UserNotificationPreference(
+    @Id @Column(name = "user_id") var userId: Long = 0,
+    @Column(name = "report_received_enabled", nullable = false) var reportReceivedEnabled: Boolean = true,
+    @Column(name = "report_status_changed_enabled", nullable = false) var reportStatusChangedEnabled: Boolean = true,
+    @Column(name = "updated_at", nullable = false) var updatedAt: LocalDateTime = LocalDateTime.now()
+)

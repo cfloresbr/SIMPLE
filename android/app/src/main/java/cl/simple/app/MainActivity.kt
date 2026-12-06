@@ -62,6 +62,10 @@ class SimpleViewModel : ViewModel() {
     var summaryLoading by mutableStateOf(false)
     var historyLoading by mutableStateOf(false)
     var notificationsLoading by mutableStateOf(false)
+    var notificationPreferences by mutableStateOf(NotificationPreferencesDto(true, true))
+    var notificationPreferencesLoading by mutableStateOf(false)
+    var notificationPreferencesSaving by mutableStateOf(false)
+    var notificationPreferencesError by mutableStateOf<String?>(null)
 
     val dashboardLoading: Boolean
         get() = alertsLoading || publicFeedLoading || summaryLoading || notificationsLoading
@@ -196,6 +200,42 @@ class SimpleViewModel : ViewModel() {
         }
     }
 
+    fun loadNotificationPreferences() = viewModelScope.launch {
+        val currentToken = token ?: return@launch
+        if (notificationPreferencesLoading) return@launch
+        notificationPreferencesLoading = true
+        try {
+            safeApiCall {
+                ApiClient.api.notificationPreferences("Bearer $currentToken")
+            }.onSuccess {
+                notificationPreferences = it
+                notificationPreferencesError = null
+            }.onFailure {
+                notificationPreferencesError = it.toSimpleMessage("No fue posible cargar las preferencias.")
+            }
+        } finally {
+            notificationPreferencesLoading = false
+        }
+    }
+
+    fun updateNotificationPreferences(updated: NotificationPreferencesDto) = viewModelScope.launch {
+        val currentToken = token ?: return@launch
+        if (notificationPreferencesSaving) return@launch
+        notificationPreferencesSaving = true
+        try {
+            safeApiCall {
+                ApiClient.api.updateNotificationPreferences("Bearer $currentToken", updated)
+            }.onSuccess {
+                notificationPreferences = it
+                notificationPreferencesError = null
+            }.onFailure {
+                notificationPreferencesError = it.toSimpleMessage("No fue posible guardar la preferencia.")
+            }
+        } finally {
+            notificationPreferencesSaving = false
+        }
+    }
+
     fun markNotificationRead(id: Long) = viewModelScope.launch {
         val currentToken = token ?: return@launch
         safeApiCall {
@@ -215,6 +255,7 @@ class SimpleViewModel : ViewModel() {
         loadSummary()
         loadPublicFeed()
         loadNotifications()
+        loadNotificationPreferences()
     }
 
     fun registerPushInstallation() = viewModelScope.launch {
@@ -393,6 +434,10 @@ class SimpleViewModel : ViewModel() {
         summaryError = null
         historyError = null
         notificationsError = null
+        notificationPreferences = NotificationPreferencesDto(true, true)
+        notificationPreferencesLoading = false
+        notificationPreferencesSaving = false
+        notificationPreferencesError = null
     }
 }
 
@@ -1629,6 +1674,17 @@ private fun ReportsScreen(
 @Composable
 private fun SettingsScreen(vm: SimpleViewModel, modifier: Modifier = Modifier) {
     val user = vm.user
+    val role = user?.role?.uppercase()
+    val isModerator = role == "INSTITUTION" || role == "ADMIN"
+    val preferences = vm.notificationPreferences
+    val enabled = if (isModerator) preferences.reportReceivedEnabled else preferences.reportStatusChangedEnabled
+    val title = if (isModerator) "Nuevos reportes ciudadanos" else "Cambios en tus reportes"
+    val description = if (isModerator) {
+        "Recibir una notificación del dispositivo cuando llegue un reporte pendiente de revisión interna."
+    } else {
+        "Recibir una notificación del dispositivo cuando cambie el estado interno de uno de tus reportes."
+    }
+
     Column(
         modifier = modifier.fillMaxSize().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1643,7 +1699,7 @@ private fun SettingsScreen(vm: SimpleViewModel, modifier: Modifier = Modifier) {
                 Text("Nombre: ${user?.name.orEmpty()}")
                 Text("Correo: ${user?.email.orEmpty()}")
                 Text(
-                    "Rol: ${when (user?.role?.uppercase()) {
+                    "Rol: ${when (role) {
                         "INSTITUTION" -> "Institución"
                         "ADMIN" -> "Administración"
                         "USER" -> "Público"
@@ -1652,10 +1708,47 @@ private fun SettingsScreen(vm: SimpleViewModel, modifier: Modifier = Modifier) {
                 )
             }
         }
-        Text(
-            "Los avisos internos de SIMPLE están disponibles en el botón Avisos. Las preferencias por tipo de aviso todavía no están disponibles.",
-            style = MaterialTheme.typography.bodyMedium
-        )
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Notificaciones del dispositivo", style = MaterialTheme.typography.titleMedium)
+                if (vm.notificationPreferencesLoading) {
+                    CircularProgressIndicator()
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(title, modifier = Modifier.weight(1f))
+                        Switch(
+                            checked = enabled,
+                            onCheckedChange = { newValue ->
+                                val updated = if (isModerator) {
+                                    preferences.copy(reportReceivedEnabled = newValue)
+                                } else {
+                                    preferences.copy(reportStatusChangedEnabled = newValue)
+                                }
+                                vm.updateNotificationPreferences(updated)
+                            },
+                            enabled = !vm.notificationPreferencesSaving
+                        )
+                    }
+                    Text(description, style = MaterialTheme.typography.bodyMedium)
+                }
+                Text(
+                    "Esta opción solo controla las notificaciones del dispositivo. Los avisos se conservan en SIMPLE. Si Android bloquea el permiso, no aparecerá el aviso del sistema.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                if (vm.notificationPreferencesSaving) {
+                    Text("Guardando preferencia…", style = MaterialTheme.typography.bodySmall)
+                }
+                vm.notificationPreferencesError?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
     }
 }
 

@@ -86,6 +86,11 @@ data class NotificationInboxDto(
     val unreadCount: Long,
     val items: List<NotificationDto>
 )
+
+data class NotificationPreferencesDto(
+    val reportReceivedEnabled: Boolean,
+    val reportStatusChangedEnabled: Boolean
+)
 data class PushInstallationRequest(val fid: String)
 data class PushInstallationResponse(val registered: Boolean)
 
@@ -153,6 +158,15 @@ interface SimpleApi {
         @Header("Authorization") token: String,
         @Path("id") id: Long
     ): NotificationDto
+
+    @GET("api/notifications/preferences")
+    suspend fun notificationPreferences(@Header("Authorization") token: String): NotificationPreferencesDto
+
+    @PUT("api/notifications/preferences")
+    suspend fun updateNotificationPreferences(
+        @Header("Authorization") token: String,
+        @Body body: NotificationPreferencesDto
+    ): NotificationPreferencesDto
 
     @POST("api/notifications/devices")
     suspend fun registerPushInstallation(
